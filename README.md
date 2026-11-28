@@ -1,9 +1,9 @@
-# Historical Economic Simulator (1337-1837) - pure Python
+# Historical Economic Simulator (1337-1837)
 
-    python3 play.py              # GUI (needs tkinter; ships with most Python installs)
+    python3 play.py              # GUI
     python3 play.py --selftest   # headless: all 8 countries x 500 years, prints a summary
 
-No third-party packages. On Debian/Ubuntu, if tkinter is missing: `sudo apt install python3-tk`.
+No 3rd party packages.
 
 ## Using the GUI
 Buttons in the header: **Save CSV** (export your progress), **How to play** (also F1) and **New game**.
@@ -12,7 +12,7 @@ Pick a country, press **Play** (or space). Speeds 1-5 (or keys 1-5): 1 month/sec
 Tabs: Overview (stats + charts), Population (nine professions: income, SOL, expectations, radicals/loyalists, which group each backs), Interest Groups (popularity vs power, agendas), Markets, Buildings (queue, subsidies), Resources (deposits and what unlocks them),
 Budget (taxes, spending), Trade (per-good tariffs), Laws (bills with a chance to pass), Finance (loans, debasement, foreign artisans), Event log.
 
-## Code map (one concern per module)
+## Code map
 | module | class | job |
 |---|---|---|
 | `econsim/data.py` | `GoodDef`, `BuildingDef`, `Deposit`, `CountryDef` | all static tables: goods, buildings, laws, countries |
@@ -36,7 +36,7 @@ Monthly loop (`Simulation.step`): events -> production -> household demand -> tr
 price update -> investment -> government budget -> society -> money -> world drift.
 To add a good or building, edit `data.py`. To add a country, add a `CountryDef` and its `Deposit`s.
 
-## Population and politics (how it works)
+## Population and politics
 - **Strata:** Upper (Aristocrats, Clergy, Merchants), Middle (Yeomen, Artisans, Officials), Lower (Peasants, Laborers, Soldiers).
   Their sizes shift with the jobs the economy offers, the laws, and your spending on administration and the military.
 - **Income:** wages by the buildings they work in, rents and profits, tithes, public pay, relief, minus poll and consumption taxes.
