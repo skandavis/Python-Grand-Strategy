@@ -1,7 +1,7 @@
 """Goods market: prices, household demand, foreign trade and price adjustment."""
 import math
-from data import GOODS, NG, BASE, GRAIN, SILVER
-from util import clamp
+from .data import GOODS, NG, BASE, GRAIN, SILVER
+from .util import clamp
 
 
 class Market:
@@ -19,26 +19,23 @@ class Market:
         self.exp_tariff = [0.0] * NG
         self.consumption_value = 0.0
         self.food_sat = 1.0
+        self.trade_value = 0.0             # value of imports + exports at world prices
 
     def begin_month(self):
         self.supply = [0.0] * NG
         self.demand = [0.0] * NG
         self.household = [0.0] * NG
 
-    def household_demand(self, pop, income_idx, cons_tax, ramp):
-        """Households buy a basket that responds to price, income and the era."""
-        price, dem, hh = self.price, self.demand, self.household
-        tax = 1 - 0.5 * cons_tax
-        for g, gd in enumerate(GOODS):
-            if gd.need > 0:
-                d = ramp[g] * pop * gd.need * (gd.base / price[g]) ** gd.elasticity * income_idx ** gd.income_elast * tax
-                hh[g] = d
-                dem[g] += d
+    def add_household(self, totals):
+        """Household demand is computed per stratum by Population; the market just adds it to demand."""
+        for g, d in enumerate(totals):
+            self.household[g] = d
+            self.demand[g] += d
 
     def trade(self, capacity, transport, log_tech_ratio, world_over_domestic):
         """Arbitrage against the world market, limited by port capacity.
         Returns (tariff revenue, trade balance, bullion produced)."""
-        cap, tariff, bal, bull = capacity, 0.0, 0.0, 0.0
+        cap, tariff, bal, bull, value = capacity, 0.0, 0.0, 0.0, 0.0
         price, sup, dem = self.price, self.supply, self.demand
         for g, gd in enumerate(GOODS):
             pr = gd.base * self.world_mult[g] * math.exp(gd.tech_decay * log_tech_ratio) * world_over_domestic
@@ -61,6 +58,8 @@ class Market:
             self.imports[g], self.exports[g] = im, ex
             tariff += (im * ti + ex * te) * pr
             bal += (ex - im) * pr
+            value += (ex + im) * pr
+        self.trade_value = value
         return tariff, bal, bull
 
     def clear(self, pop):

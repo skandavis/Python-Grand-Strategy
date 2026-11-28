@@ -1,8 +1,7 @@
 """The state: taxes, budget, debt, construction queue, laws and the player's actions."""
-from data import (BUILDINGS, NB, NPROD, NG, PORT, ROAD, UNIV, LAW_TITLES, LAW_OPTIONS, LAW_TARIFF_MAX,
-                   LAW_INTEREST, LAW_CREDIT)
-from economy import OPEN
-from util import clamp
+from .data import BUILDINGS, NPROD, PORT, ROAD, UNIV
+from .economy import OPEN
+from .util import clamp
 
 ADMIN, MILITARY, EDUCATION, RELIEF = range(4)
 MAX_QUEUE = 16
@@ -11,8 +10,6 @@ MAX_QUEUE = 16
 class Government:
     def __init__(self, sim, country):
         self.sim = sim
-        self.laws = list(country.laws)
-        self.law_cooldown = 0
         self.r_land, self.r_poll, self.r_cons = country.taxes
         self.spend = [0.6, 0.6, 0.3, 0.3]     # funding levels 0..1
         self.treasury = country.treasury
@@ -21,30 +18,33 @@ class Government:
         self.interest_rate = 0.05
         self.queue = []                       # [building index, months of progress]
         self.tech_cooldown = 0
+        p = country.pop   # public pay at default funding, so incomes are sensible before the first budget tick
+        self.last_costs = (0.6 * 0.02 * p, 0.6 * 0.05 * p, 0.3 * 0.005 * p, 0.3 * 0.04 * p)  # admin, military, education, relief
         self.revenue = self.expenses = self.tariff_income = self.tax_burden = 0.0
 
     @property
     def tax_efficiency(self):
-        return 0.5 + 0.5 * self.spend[ADMIN]
+        return clamp(0.5 + 0.5 * self.spend[ADMIN] + self.sim.laws.fx["tax_eff"], 0.3, 1.1)
 
     @property
     def tariff_cap(self):
-        return LAW_TARIFF_MAX[self.laws[1]]
+        return self.sim.laws.fx["tariff_cap"]
 
     def debt_cap(self):
         s = self.sim
-        return s.economy.gdp_sm * 12 * s.money.price_level * LAW_CREDIT[self.laws[3]] * (self.trust / 70.0)
+        return s.economy.gdp_sm * 12 * s.money.price_level * s.laws.fx["credit"] * (self.trust / 70.0)
 
     # ---- monthly budget ---------------------------------------------------------
     def tick(self, tariff_rev):
         s = self.sim
         ec, m, soc, pl = s.economy, s.market, s.society, s.money.price_level
-        pop, spend, te = soc.pop, self.spend, self.tax_efficiency
+        pop, spend, te, fx = soc.pop, self.spend, self.tax_efficiency, s.laws.fx
         poll, cons = self.r_poll * pop * te, self.r_cons * m.consumption_value * te
         scale = max(0.5, ec.gdp_sm / pop / ec.pc0) ** 0.8   # public wages rise with prosperity
         war = 1.8 if soc.war_months > 0 else 1.0
-        costs = (spend[ADMIN] * 0.02 * pop * scale, spend[MILITARY] * 0.05 * pop * war * scale,
-                 spend[EDUCATION] * 0.005 * pop * scale, spend[RELIEF] * 0.01 * pop * scale)
+        costs = (spend[ADMIN] * 0.02 * pop * scale, spend[MILITARY] * 0.05 * pop * war * scale * fx["mil_cost"],
+                 spend[EDUCATION] * 0.005 * pop * scale, spend[RELIEF] * 0.04 * pop * scale)
+        self.last_costs = costs
         b = ec.buildings
         upkeep = b[PORT].level * 1.5 + b[ROAD].level + b[UNIV].level * 2
         rev = ec.land_tax + poll + cons + tariff_rev
@@ -52,7 +52,7 @@ class Government:
         self.tax_burden = (ec.land_tax + poll + cons) / (ec.gdp_m + 1)
         gy = ec.gdp_sm * 12 * pl
         self.interest_rate = clamp(0.05 + 0.10 * (1 - self.trust / 100) + 0.04 * self.debt / (gy + 1)
-                                   + LAW_INTEREST[self.laws[3]], 0.02, 0.35)
+                                   + fx["interest"], 0.02, 0.35)
         interest = self.debt * self.interest_rate / 12
         build_spend = self._construct(pl, pop, soc)
         self.treasury += (rev - exp) * pl - interest - build_spend
@@ -69,8 +69,6 @@ class Government:
                 soc.stability -= 15
                 s.log.add(f"{s.clock.year}: STATE BANKRUPTCY. Creditors take a 50% haircut; credit collapses.", 2)
         self.trust = min(self.trust + 0.15, 90.0)
-        if self.law_cooldown > 0:
-            self.law_cooldown -= 1
         if self.tech_cooldown > 0:
             self.tech_cooldown -= 1
 
@@ -138,25 +136,6 @@ class Government:
             idx = self.queue.pop(i)[0]
             return True, f"Cancelled {BUILDINGS[idx].name}."
         return False, "Nothing to cancel."
-
-    def set_law(self, law, option):
-        s = self.sim
-        if option == self.laws[law]:
-            return False, "Already in force."
-        if s.clock.year < LAW_OPTIONS[law][option][2]:
-            return False, f"Not available until {LAW_OPTIONS[law][option][2]}."
-        if self.law_cooldown > 0:
-            return False, f"Too soon after the last reform ({self.law_cooldown} months)."
-        self.laws[law] = option
-        self.law_cooldown = 60
-        s.society.stability = max(0.0, s.society.stability - 6)
-        if law == 1:
-            cap = LAW_TARIFF_MAX[option]
-            m = s.market
-            m.imp_tariff = [min(t, cap) for t in m.imp_tariff]
-            m.exp_tariff = [min(t, cap) for t in m.exp_tariff]
-        s.log.add(f"{s.clock.year}: Law enacted: {LAW_TITLES[law]} -> {LAW_OPTIONS[law][option][0]}.")
-        return True, "Law enacted."
 
     def borrow(self, amount):
         if amount <= 0:

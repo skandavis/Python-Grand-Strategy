@@ -1,27 +1,30 @@
-"""Population, literacy, technology and stability."""
-from data import GRAIN, UNIV, LAW_LABOR_STAB, tech_growth
-from util import clamp
-
-LAND_TENURE_SERFDOM = 0
+"""Technology, literacy and national stability. (Who the people are lives in population.py.)"""
+from .data import GRAIN, UNIV, tech_growth
+from .util import clamp
 
 
 class Society:
     def __init__(self, sim, country):
         self.sim = sim
-        self.pop = country.pop
         self.literacy = country.literacy
         self.stability = 62.0
         self.harvest = 1.0
         self.war_months = 0
         self.hundred_years_war = False
         self.revolt_cooldown = 0
-        # technology: ours vs the world frontier (integrated from 1337 to our start date)
-        f = 1.0
+        f = 1.0  # world technology frontier, integrated from 1337 to our start date
         for t in range(1337 * 12, country.year * 12):
             f *= 1 + 1.4 * tech_growth(t // 12)
-        self.frontier = f
-        self.frontier_ref = f
+        self.frontier = self.frontier_ref = f
         self.tech = f * country.tech
+
+    @property
+    def pop(self):
+        return self.sim.population.total
+
+    @pop.setter
+    def pop(self, v):
+        self.sim.population.total = v
 
     @property
     def relative_tech(self):
@@ -29,45 +32,45 @@ class Society:
 
     def tick(self):
         s = self.sim
-        m, gov, ec, mon, y = s.market, s.gov, s.economy, s.money, s.clock.year
+        m, gov, ec, y = s.market, s.gov, s.economy, s.clock.year
+        fx = s.laws.fx
         fs = m.food_sat
-        # population follows food supply (Malthus), relief softens famine
+        # population follows food supply (Malthus); relief softens famine
         g = 0.00015 + 0.0035 * (fs - 0.93)
         if g < 0:
-            g *= 1 - 0.5 * gov.spend[3]
+            g *= 1 - clamp(0.5 * gov.spend[3] * fx["relief"], 0, 0.9)
         if s.clock.t >= 1750 * 12:
             g += 0.00008
         self.pop *= 1 + g
-        # knowledge and technology
         u = ec.buildings[UNIV].level / (self.pop * 0.001)
-        self.literacy += 0.00004 * (0.2 + 1.5 * gov.spend[2] + u) * (1 - self.literacy / 0.95)
+        self.literacy += 0.00004 * fx["lit"] * (0.2 + 1.5 * gov.spend[2] + u) * (1 - self.literacy / 0.95)
         k = clamp(0.35 + 3 * self.literacy + 0.7 * u, 0.35, 2.5)
         gg = tech_growth(y)
         self.frontier *= 1 + 1.4 * gg
         self.tech *= 1 + gg * k * (1 + 2 * max(0.0, self.frontier / self.tech - 1)) * (0.6 + 0.004 * self.stability)
-        self._stability(fs)
+        self._stability()
 
-    def _stability(self, fs):
+    def _stability(self):
+        """National stability mostly mirrors how many people are loyal versus radical."""
         s = self.sim
-        gov, ec, m, mon = s.gov, s.economy, s.market, s.money
-        fse = fs + 0.5 * gov.spend[3] * (1 - fs)
-        target = (68 - 70 * (1 - fse)
-                  - 30 * max(0.0, 1 - ec.wage / (1.6 * m.price[GRAIN]))
-                  - 25 * ec.unemp
-                  - 140 * max(0.0, gov.tax_burden - 0.12)
+        gov, mon, pop = s.gov, s.money, s.population
+        target = (45 + 75 * (pop.loyal_share - pop.radical_share)
                   - 40 * max(0.0, mon.inflation - 0.04)
-                  + LAW_LABOR_STAB[gov.laws[2]]
                   - (4 if self.war_months > 0 else 0)
                   - 15 * max(0.0, 0.6 - gov.spend[1])
-                  - (40 * self.literacy if gov.laws[0] == LAND_TENURE_SERFDOM else 0))
+                  + s.laws.fx["order"])
         self.stability = clamp(self.stability + 0.06 * (clamp(target, 0, 100) - self.stability), 0, 100)
         if self.revolt_cooldown > 0:
             self.revolt_cooldown -= 1
         if self.stability < 12 and self.revolt_cooldown == 0:
-            for b in ec.prod:
+            who = pop.most_radical()
+            for b in s.economy.prod:
                 b.level *= 0.95
             gov.treasury *= 0.7
             self.pop *= 0.98
             self.stability = 35.0
-            self.revolt_cooldown = 36
-            s.log.add(f"{s.clock.year}: PEASANT REVOLT! Estates burned, treasury looted, order restored at a cost.", 2)
+            self.revolt_cooldown = 84
+            for st in pop.strata:   # the uprising is put down or appeased: anger burns off
+                st.radical *= 0.5
+                st.loyal = min(1.0 - st.radical, st.loyal + 0.1)
+            s.log.add(f"{s.clock.year}: REVOLT! The {who} rise up. Estates burned, treasury looted, order restored at a cost.", 2)

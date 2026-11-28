@@ -16,8 +16,11 @@ def selftest():
         sim = Simulation(i, 1)
         sim.advance(6000)
         s = sim.snapshot()
-        print(f"{c.name:15} {c.year}-{s['year']}  pop x{s['pop'] / c.pop:4.1f}  GDP/capita index {s['gdp_pc']:4.0f}  "
-              f"stability {s['stability']:3.0f}  ({time.perf_counter() - t:.2f}s)")
+        revolts = sum(1 for m, _ in sim.log.entries if "REVOLT" in m)
+        top = max(sim.group_rows(), key=lambda g: g["power"])
+        print(f"{c.name:15} {c.year}-{s['year']}  pop x{s['pop'] / c.pop:4.1f}  GDP/capita {s['gdp_pc']:4.0f}  "
+              f"loyal {s['loyalists']:4.0%} radical {s['radicals']:4.0%}  revolts {revolts:2d}  "
+              f"strongest group: {top['name']} ({top['power']:.0%})  ({time.perf_counter() - t:.2f}s)")
 
 
 if __name__ == "__main__":

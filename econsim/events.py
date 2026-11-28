@@ -1,6 +1,6 @@
 """Scripted and random events: harvests, plague, wars, deposit discoveries, era flavour."""
-from data import FLAVOR, BUILDINGS, NPROD
-from util import clamp
+from .data import FLAVOR, BUILDINGS, NPROD
+from .util import clamp
 
 
 class Events:

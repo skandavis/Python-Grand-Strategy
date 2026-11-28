@@ -2,17 +2,25 @@
 
 Subsystems (each in its own module):
     Market      goods, prices, trade            Economy     production, labour, investment
-    Government  taxes, budget, laws, actions    Society     population, technology, stability
-    MoneySystem money and inflation             Events      plague, war, harvests, discoveries
+    Population  9 strata: incomes, SOL, mood    Politics    bills and the chance they pass
+    LawBook     laws in force and their effects InterestGroups  factions, popularity, power
+    Government  taxes, budget, debt, construction
+    Society     technology, literacy, stability MoneySystem money and inflation
+    Events      plague, war, harvests, discoveries
 """
-from data import COUNTRIES, GOODS, BUILDINGS, NPROD, NB, GRAIN, WOOL, PORT
-from economy import Economy
-from events import Events
-from government import Government
-from market import Market
-from money import MoneySystem
-from society import Society
-from util import Clock, EventLog, Rng, clamp
+from .data import COUNTRIES, GOODS, BUILDINGS, NPROD, WOOL, PORT, LAWS, STRATA, CLASSES, IG_LAW_POWER
+from .economy import Economy
+from .events import Events
+from .export import build_row
+from .government import Government
+from .groups import InterestGroups
+from .laws import LawBook
+from .market import Market
+from .money import MoneySystem
+from .politics import Politics, BILL_MONTHS
+from .population import Population
+from .society import Society
+from .util import Clock, EventLog, Rng, clamp
 
 import math
 
@@ -25,15 +33,22 @@ class Simulation:
         self.clock = Clock(c.year)
         self.rng = Rng(seed)
         self.log = EventLog()
-        self.history = []                      # one record per year
+        self.history = []                      # one record per year (feeds the charts)
+        self.records = []                      # full CSV rows, one per year
         self.dramp = [1.0] * len(GOODS)        # household demand ramp per good
         self.cramp = 0.0                       # industrial coal ramp
         self.market = Market(c.tariff)
+        self.laws = LawBook(c)
+        self.population = Population(self, c)
         self.society = Society(self, c)
         self.economy = Economy(self, c)
         self.gov = Government(self, c)
         self.money = MoneySystem(self)
         self.events = Events(self)
+        self.groups = InterestGroups(self)
+        self.politics = Politics(self)
+        self.population.refresh_stances()
+        self.population.update_shares(rate=1.0)
         if c.name == "England":
             self.market.exp_tariff[WOOL] = 0.15  # the wool custom
         self.society.hundred_years_war = c.name in ("England", "France")
@@ -49,10 +64,12 @@ class Simulation:
         for _ in range(self.WARMUP_MONTHS):
             self._economy_stage()
         ec = self.economy
-        soc.pop, soc.tech, soc.literacy = c.pop, tech, c.literacy
+        self.population.total, soc.tech, soc.literacy = c.pop, tech, c.literacy
         ec.incref = ec.gdp_m / soc.pop
         ec.pc0 = ec.gdp_sm / soc.pop
         self.money.calibrate(ec.gdp_sm)
+        self.population.calibrate()
+        self.groups.calibrate()
         self.gov.treasury = treasury
         self.market.food_sat = 1.0
 
@@ -64,16 +81,18 @@ class Simulation:
     # ---- the monthly loop ----------------------------------------------------------
     def _economy_stage(self):
         """Production, trade, pricing and investment. Returns (tariff revenue, trade balance, bullion)."""
-        from data import LAW_TRADE_CAP, PORT
-        m, ec, soc, gov, mon = self.market, self.economy, self.society, self.gov, self.money
+        m, ec, soc, gov, mon, pop = self.market, self.economy, self.society, self.gov, self.money, self.population
         m.begin_month()
         ec.produce()
-        m.household_demand(soc.pop, ec.income_index(), gov.r_cons, self.dramp)
-        capacity = (self.country.coast + 60 * ec.buildings[PORT].level) * LAW_TRADE_CAP[gov.laws[1]]
+        pop.update_shares()
+        m.add_household(pop.household_demand(m.price, self.dramp, gov.r_cons))
+        capacity = (self.country.coast + 60 * ec.buildings[PORT].level) * self.laws.fx["trade_cap"]
         flows = m.trade(capacity, ec.transport, math.log(soc.frontier_ref / soc.frontier),
                         mon.world_level / mon.price_level)
-        m.clear(soc.pop)
+        m.clear(pop.total)
         ec.account()
+        pop.compute_incomes()
+        pop.evaluate_sol(m.fill, m.price, self.dramp)
         m.update_prices()
         ec.invest()
         return flows
@@ -87,7 +106,10 @@ class Simulation:
             self._update_ramps()
         tariff, balance, bullion = self._economy_stage()
         self.gov.tick(tariff)
+        self.population.update_politics()
+        self.groups.update()
         self.society.tick()
+        self.politics.tick()
         self.money.tick(balance, bullion)
         self.market.drift_world(self.rng)
         self.clock.t += 1
@@ -103,6 +125,7 @@ class Simulation:
     def _record(self):
         s = self.snapshot()
         self.history.append((s["year"], s["pop"], s["gdp_pc"], s["stability"], s["treasury"], s["wage"]))
+        self.records.append(build_row(self))
 
     @property
     def finished(self):
@@ -122,7 +145,9 @@ class Simulation:
             "stability": soc.stability, "credit": gov.trust, "inflation": mon.inflation, "price_level": mon.price_level,
             "food": m.food_sat, "unemployment": ec.unemp, "wage": ec.wage, "literacy": soc.literacy,
             "industry": ec.industry_share, "tech": soc.relative_tech, "frontier": soc.frontier / soc.frontier_ref,
-            "harvest": soc.harvest, "war": soc.war_months > 0, "queue": len(gov.queue), "law_cooldown": gov.law_cooldown,
+            "harvest": soc.harvest, "war": soc.war_months > 0, "queue": len(gov.queue),
+            "loyalists": self.population.loyal_share, "radicals": self.population.radical_share,
+            "support": self.groups.weighted_support(), "bill": self.bill_info(),
         }
 
     def goods_rows(self):
@@ -154,6 +179,66 @@ class Simulation:
                          "unlock_year": b.unlock_year, "ports_req": b.ports_req, "note": b.note,
                          "good": b.d.out, "resource": b.d.resource,
                          "price": self.market.price[b.d.out] * pl if b.d.out >= 0 else 0.0})
+        return rows
+
+    def bill_info(self):
+        b = self.politics.bill
+        if not b:
+            return None
+        return {"law": LAWS[b.law].title, "option": LAWS[b.law].options[b.option].name, "months_left": b.months_left,
+                "chance": self.politics.chance(b.law, b.option)}
+
+    def strata_rows(self):
+        pop, groups = self.population, self.groups
+        rows = []
+        for st in pop.strata:
+            g, share = groups.top_group(st.idx)
+            rows.append({"idx": st.idx, "name": st.d.name, "cls": CLASSES[st.d.cls], "pop": st.share * pop.total, "share": st.share,
+                         "income": st.aff, "sol": st.sol * 10, "expected": st.expected * 10, "below": st.below,
+                         "radical": st.radical, "loyal": st.loyal, "backs": f"{g.d.name} {share:.0%}", "desc": st.d.desc})
+        return rows
+
+    def group_rows(self):
+        """Interest groups with popularity, power, mood, agenda and what limits their power."""
+        gr, laws = self.groups, self.laws
+        rows = []
+        for g in gr.groups:
+            wants, resents = [], []
+            for li, law in enumerate(LAWS):
+                best = max(range(len(law.options)), key=lambda o: g.d.agenda.get((li, o), 0.0))
+                w = g.d.agenda.get((li, best), 0.0)
+                if best != laws.current[li] and w >= 0.5:
+                    wants.append((w, f"{law.options[best].name}"))
+                cw = g.d.agenda.get((li, laws.current[li]), 0.0)
+                if cw <= -0.4:
+                    resents.append((cw, law.options[laws.current[li]].name))
+            mods = []
+            for li, opt in enumerate(laws.current):
+                m = IG_LAW_POWER.get((li, opt), {}).get(g.d.key)
+                if m and abs(m - 1) > 0.04:
+                    mods.append(f"{LAWS[li].options[opt].name} x{m:.2f}")
+            rows.append({"idx": g.idx, "name": g.d.name, "desc": g.d.desc, "pop": g.popularity, "pop0": g.pop0,
+                         "power": g.power_share, "clout": g.d.clout, "sat": g.satisfaction, "loyal": g.loyal, "radical": g.radical,
+                         "wants": [n for _, n in sorted(wants, reverse=True)[:3]], "resents": [n for _, n in sorted(resents)[:3]],
+                         "mods": mods, "members": gr.members(g)})
+        return rows
+
+    def law_rows(self):
+        """Every option of every law with its status and the odds of passing it."""
+        pol, laws, lit = self.politics, self.laws, self.society.literacy
+        rows = []
+        for li, law in enumerate(LAWS):
+            for oi, o in enumerate(law.options):
+                if oi == laws.current[li]:
+                    status, ex = "In force", None
+                else:
+                    why = pol.block_reason(li, oi)
+                    ex = pol.explain(li, oi)
+                    status = why or "Can propose"
+                rows.append({"law": li, "option": oi, "title": law.title, "name": o.name, "desc": o.desc, "status": status,
+                             "current": oi == laws.current[li], "year": o.year, "lit": o.lit,
+                             "chance": ex["total"] if ex else None, "monthly": ex["monthly"] if ex else None,
+                             "for": ex["for"] if ex else [], "against": ex["against"] if ex else [], "power": ex["power"] if ex else ""})
         return rows
 
     def queue_rows(self):

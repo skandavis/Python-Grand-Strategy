@@ -1,7 +1,7 @@
 """Production, labour, profits, wages and private investment."""
-from data import (BUILDINGS, BASE, NPROD, NB, W, WF, GRAIN, COAL, FARM, ROAD, PORT, WEAVER, SMITH, GUILD,
-                   MANUFACTURING, LAW_FARM, LAW_LAND_TAX, LAW_LABOR_MANU, LAW_TRADE_MANU)
-from util import clamp
+from .data import (BUILDINGS, BASE, NPROD, NB, W, WF, GRAIN, COAL, FARM, ROAD, PORT, WEAVER, SMITH, GUILD,
+                   MANUFACTURING)
+from .util import clamp
 
 OPEN, NO_DEPOSIT, LOCKED_ERA, LOCKED_PORTS = range(4)
 
@@ -82,8 +82,8 @@ class Economy:
     def produce(self):
         """Labour allocation, output, and input demand."""
         s = self.sim
-        m, soc, gov = s.market, s.society, s.gov
-        ls = soc.pop * WF
+        m, soc, fx = s.market, s.society, s.laws.fx
+        ls = soc.pop * WF * fx["labor"]
         ld = sum(b.level for b in self.prod) * W
         self.labor_supply, self.labor_demand = ls, ld
         emp = ls / ld if ld > ls else 1.0
@@ -94,12 +94,12 @@ class Economy:
         self.transport = 0.22 / (1 + 0.12 * rd)
         stm = 0.85 + 0.0015 * soc.stability
         base_eff = stm * self.road_bonus
-        manu_mult = LAW_LABOR_MANU[gov.laws[2]] * LAW_TRADE_MANU[gov.laws[1]] * (1 + 0.2 * s.cramp * m.fill[COAL])
+        manu_mult = fx["manu"] * (1 + 0.2 * s.cramp * m.fill[COAL])
         fill, supply, demand, cramp = m.fill, m.supply, m.demand, s.cramp
         for b in self.prod:
             d = b.d
             if b.idx == FARM:
-                eff = soc.tech ** 0.7 * LAW_FARM[gov.laws[0]] * soc.harvest * base_eff
+                eff = soc.tech ** 0.7 * fx["farm"] * soc.harvest * base_eff
             else:
                 eff = soc.tech * base_eff
             manufacturing = WEAVER <= b.idx <= GUILD
@@ -135,7 +135,7 @@ class Economy:
         s = self.sim
         m, gov, soc = s.market, s.gov, s.society
         price, wage, emp, cramp = m.price, self.wage, self.emp, s.cramp
-        r_land, lt = gov.r_land, LAW_LAND_TAX[gov.laws[0]]
+        r_land, lt = gov.r_land, s.laws.fx["land_tax"]
         taxeff = gov.tax_efficiency
         va = vac = taxrev = subcost = 0.0
         for b in self.prod:

@@ -5,12 +5,14 @@ so every rule of the game stays in the core modules.
 """
 import time
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
-from data import COUNTRIES, GOODS, LAW_OPTIONS, LAW_TITLES, NPROD
-from economy import LOCKED_ERA, LOCKED_PORTS, NO_DEPOSIT, OPEN
-from government import ADMIN, EDUCATION, MILITARY, RELIEF
-from simulation import Simulation
+from .data import COUNTRIES, EXTRA_LAWS, GOODS, LAWS, MULT, NPROD
+from .export import write_csv
+from .economy import LOCKED_ERA, LOCKED_PORTS, NO_DEPOSIT, OPEN
+from .government import ADMIN, EDUCATION, MILITARY, RELIEF
+from .help_text import HELP_SECTIONS
+from .simulation import Simulation
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 SPEEDS = (("1 month/sec", 1), ("3 months/sec", 3), ("1 year/sec", 12), ("3 years/sec", 36), ("10 years/sec", 120))
@@ -139,15 +141,25 @@ class OverviewTab(Tab):
         left.pack(side="left", fill="y", padx=(0, 10))
         self.vars = {}
         self.fmts = {}
-        stab = ttk.LabelFrame(left, text="Stability", padding=6)
-        stab.pack(fill="x", pady=(0, 6))
-        self.stab_bar = ttk.Progressbar(stab, maximum=100, length=230)
+        stab = ttk.LabelFrame(left, text="Stability and politics", padding=3)
+        stab.pack(fill="x", pady=(0, 3))
+        top = ttk.Frame(stab)
+        top.pack(fill="x")
+        self.stab_bar = ttk.Progressbar(top, maximum=100, length=230)
         self.stab_bar.pack(side="left")
-        self.stab_lbl = ttk.Label(stab, width=5, anchor="e")
+        self.stab_lbl = ttk.Label(top, width=5, anchor="e")
         self.stab_lbl.pack(side="left", padx=4)
+        for key, label, fmt in (("loyalists", "Loyalists", lambda v: f"{v:.1%}"), ("radicals", "Radicals", lambda v: f"{v:.1%}"),
+                                ("support", "Influence-weighted support", lambda v: f"{v:+.0%}")):
+            row = ttk.Frame(stab)
+            row.pack(fill="x")
+            ttk.Label(row, text=label).pack(side="left")
+            v = tk.StringVar()
+            ttk.Label(row, textvariable=v, width=8, anchor="e").pack(side="right")
+            self.vars[key], self.fmts[key] = v, fmt
         for name, rows in self.GROUPS:
-            box = ttk.LabelFrame(left, text=name, padding=6)
-            box.pack(fill="x", pady=(0, 6))
+            box = ttk.LabelFrame(left, text=name, padding=3)
+            box.pack(fill="x", pady=(0, 3))
             for r, (key, label, fmt) in enumerate(rows):
                 ttk.Label(box, text=label).grid(row=r, column=0, sticky="w")
                 v = tk.StringVar()
@@ -416,41 +428,195 @@ class TradeTab(Tab):
             self.table.set_row(str(r["idx"]), vals, "" if r["active"] else "locked")
 
 
+class BarPairs(tk.Canvas):
+    """Popularity (blue) versus political power (red) for each group."""
+
+    def __init__(self, parent):
+        super().__init__(parent, height=250, bg="white", highlightthickness=1, highlightbackground="#bbb")
+        self.rows = []
+        self.bind("<Configure>", lambda e: self.redraw())
+
+    def set_data(self, rows):
+        sig = tuple((round(r["pop"], 3), round(r["power"], 3)) for r in rows)
+        if sig == getattr(self, "_sig", None):
+            self.rows = rows
+            return
+        self._sig, self.rows = sig, rows
+        self.redraw()
+
+    def redraw(self):
+        self.delete("all")
+        w = self.winfo_width()
+        if w < 200 or not self.rows:
+            return
+        top, left, right = 26, 160, 70
+        self.create_rectangle(left, 6, left + 10, 16, fill="#2457c5", outline="")
+        self.create_text(left + 16, 11, text="Popularity (share of people)", anchor="w", font=("TkDefaultFont", 9))
+        self.create_rectangle(left + 220, 6, left + 230, 16, fill="#c5412b", outline="")
+        self.create_text(left + 236, 11, text="Political power (share of influence)", anchor="w", font=("TkDefaultFont", 9))
+        mx = max(max(r["pop"], r["power"]) for r in self.rows) or 1.0
+        scale = (w - left - right) / mx
+        rh = (self.winfo_height() - top - 4) / len(self.rows)
+        for i, r in enumerate(self.rows):
+            y = top + i * rh
+            self.create_text(8, y + rh / 2, text=r["name"], anchor="w", font=("TkDefaultFont", 10, "bold"))
+            for k, (v, col) in enumerate(((r["pop"], "#2457c5"), (r["power"], "#c5412b"))):
+                y0 = y + 3 + k * (rh - 6) / 2
+                self.create_rectangle(left, y0, left + max(1, v * scale), y0 + (rh - 6) / 2 - 1, fill=col, outline="")
+                self.create_text(left + v * scale + 4, y0 + (rh - 6) / 4, text=f"{v:.0%}", anchor="w", font=("TkDefaultFont", 8))
+
+
+class GroupsTab(Tab):
+    title = "Interest Groups"
+
+    def build(self):
+        self.bars = BarPairs(self)
+        self.bars.pack(fill="x")
+        cols = (("name", "Group", 150, "w"), ("pop", "Popularity", 80, "e"), ("pop0", "At start", 70, "e"), ("power", "Power", 65, "e"),
+                ("clout", "Clout", 55, "e"), ("sat", "Satisfied", 75, "e"), ("loy", "Loyalists", 70, "e"), ("rad", "Radicals", 70, "e"),
+                ("mods", "Laws shaping its power", 460, "w"))
+        self.table = DataTable(self, cols, height=8)
+        self.table.pack(fill="both", expand=True, pady=(8, 0))
+        self.table.tree.bind("<<TreeviewSelect>>", lambda e: self.refresh())
+        self.detail = tk.StringVar()
+        ttk.Label(self, textvariable=self.detail, wraplength=1050, justify="left").pack(anchor="w", pady=6)
+        ttk.Label(self, wraplength=1050, foreground=GREY, text=(
+            "Every profession backs a mix of groups, which sets each group's popularity at the start; support then drifts (unhappy people "
+            "toward groups unhappy with the laws, happy people toward satisfied ones). Power is clout x the laws' multipliers x popularity trend. "
+            "A bill's chance depends on the power-weighted wishes of the groups, so the laws you pass can cap the groups that block you.")).pack(anchor="w")
+
+    def refresh(self):
+        rows = self.sim.group_rows()
+        self.bars.set_data(rows)
+        for r in rows:
+            vals = (r["name"], f"{r['pop']:.1%}", f"{r['pop0']:.1%}", f"{r['power']:.1%}", f"{r['clout']:.0f}", f"{r['sat']:+.2f}",
+                    f"{r['loyal']:.0%}", f"{r['radical']:.0%}", ", ".join(r["mods"]) or "-")
+            self.table.set_row(str(r["idx"]), vals, "warn" if r["radical"] > 0.4 else ("open" if r["sat"] > 0.5 else ""))
+        sel = self.table.selected()
+        if sel is None:
+            self.detail.set("Select a group for its members and agenda.")
+            return
+        r = rows[int(sel)]
+        self.detail.set(f"{r['name']}: {r['desc']}\nMembers: " + ", ".join(f"{n} {p:.0%}" for n, p in r["members"][:4]) +
+                        "\nWants now: " + (", ".join(r["wants"]) or "nothing; it is content") +
+                        "   |   Resents: " + (", ".join(r["resents"]) or "nothing in force"))
+
+
+class PopulationTab(Tab):
+    title = "Population"
+
+    def build(self):
+        cc = (("cls", "Class", 110, "w"), ("share", "Share", 80, "e"), ("sol", "Avg SOL", 80, "e"), ("rad", "Radicals", 80, "e"),
+              ("loy", "Loyalists", 80, "e"))
+        self.classes = DataTable(self, cc, height=3)
+        self.classes.pack(anchor="w")
+        cols = (("cls", "Class", 62, "w"), ("name", "Profession", 100, "w"), ("pop", "People", 75, "e"), ("share", "Share", 55, "e"),
+                ("inc", "Income", 60, "e"), ("sol", "SOL", 50, "e"), ("exp", "Expected", 65, "e"), ("below", "Below exp.", 75, "e"),
+                ("rad", "Radicals", 65, "e"), ("loy", "Loyalists", 65, "e"), ("backs", "Backs (interest group)", 170, "w"))
+        self.table = DataTable(self, cols, height=9)
+        self.table.pack(fill="both", expand=True, pady=(8, 0))
+        self.table.tree.bind("<<TreeviewSelect>>", lambda e: self.refresh())
+        self.detail = tk.StringVar()
+        ttk.Label(self, textvariable=self.detail, wraplength=1000, justify="left").pack(anchor="w", pady=6)
+        ttk.Label(self, wraplength=1000, foreground=GREY, text=(
+            "Each profession earns differently (wages, rents, profits, tithes, public pay), buys its own basket of goods, and has a standard "
+            "of living (SOL) it expects, which rises with technology and literacy. Inside every profession some people do better and some "
+            "worse; the share living below expectations turns radical, the rest drift toward loyalty. Income is relative to the start (1.00).")).pack(anchor="w")
+
+    def refresh(self):
+        rows = self.sim.strata_rows()
+        for c in self.sim.population.class_summary():
+            self.classes.set_row(c["name"], (c["name"], f"{c['share']:.1%}", f"{c['sol'] * 10:.1f}", f"{c['radical']:.0%}", f"{c['loyal']:.0%}"),
+                                 "warn" if c["radical"] > 0.4 else "")
+        for r in rows:
+            vals = (r["cls"], r["name"], f"{r['pop']:,.0f}k", f"{r['share']:.1%}", f"{r['income']:.2f}", f"{r['sol']:.1f}",
+                    f"{r['expected']:.1f}", f"{r['below']:.0%}", f"{r['radical']:.0%}", f"{r['loyal']:.0%}", r["backs"])
+            self.table.set_row(str(r["idx"]), vals, "warn" if r["radical"] > 0.4 else ("open" if r["loyal"] > 0.6 else ""))
+        sel = self.table.selected()
+        if sel is not None:
+            r = rows[int(sel)]
+            buys = sorted(((MULT[r["idx"]][g], GOODS[g].name) for g in range(len(GOODS)) if MULT[r["idx"]][g] > 0 and self.sim.dramp[g] > 0), reverse=True)[:5]
+            self.detail.set(f"{r['name']}: {r['desc']}  Buys most: " + ", ".join(f"{n} x{m:.1f}" for m, n in buys) +
+                            f".  {r['below']:.0%} live below expectations.")
+        else:
+            self.detail.set("Select a profession for details.")
+
+
 class LawsTab(Tab):
     title = "Laws"
 
     def build(self):
-        self.vars, self.buttons = [], []
-        ttk.Label(self, text="Changing a law costs 6 stability and locks all laws for 5 years. Later options unlock by era.",
-                  foreground=GREY).pack(anchor="w", pady=(0, 6))
-        for law, title in enumerate(LAW_TITLES):
-            box = ttk.LabelFrame(self, text=title, padding=6)
-            box.pack(fill="x", pady=3)
-            var = tk.IntVar()
-            self.vars.append(var)
-            row = []
-            for opt, (name, desc, year) in enumerate(LAW_OPTIONS[law]):
-                b = ttk.Radiobutton(box, text=f"{name}  -  {desc}" + (f"  (from {year})" if year else ""), variable=var, value=opt,
-                                    command=lambda l=law, v=var: self.change(l, v))
-                b.pack(anchor="w")
-                row.append(b)
-            self.buttons.append(row)
-        self.cd = tk.StringVar()
-        ttk.Label(self, textvariable=self.cd, foreground=AMBER).pack(anchor="w", pady=6)
+        self.bill = tk.StringVar()
+        ttk.Label(self, textvariable=self.bill, font=("TkDefaultFont", 10, "bold"), foreground=AMBER).pack(anchor="w")
+        cols = (("status", "Status", 165, "w"), ("chance", "Chance/yr", 70, "e"), ("for", "Backed by", 175, "w"),
+                ("against", "Opposed by", 175, "w"), ("power", "Power shifts if passed", 330, "w"))
+        box = ttk.Frame(self)
+        box.pack(side="top", fill="both", expand=True)
+        self.tree = ttk.Treeview(box, columns=[c[0] for c in cols], show="tree headings", height=16, selectmode="browse")
+        self.tree.heading("#0", text="Law / option")
+        self.tree.column("#0", width=185)
+        for k, t, w, a in cols:
+            self.tree.heading(k, text=t)
+            self.tree.column(k, width=w, anchor=a)
+        sb = ttk.Scrollbar(box, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        for name, color in (("current", GREEN), ("locked", GREY), ("pending", AMBER)):
+            self.tree.tag_configure(name, foreground=color)
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self.refresh())
+        bar = ttk.Frame(self)
+        bar.pack(fill="x", pady=6)
+        ttk.Button(bar, text="Propose bill for selected option", command=self.propose).pack(side="left")
+        ttk.Button(bar, text="Withdraw pending bill", command=lambda: self.app.act(self.sim.politics.withdraw())).pack(side="left", padx=6)
+        self.detail = tk.StringVar()
+        ttk.Label(self, textvariable=self.detail, wraplength=1000, justify="left").pack(anchor="w")
+        ttk.Label(self, wraplength=1000, foreground=GREY, text=(
+            "Laws are not decreed: a bill is debated for 12 months and each month it has a chance to pass. The chance rises with the share of "
+            "loyalists over radicals among the powerful interest groups, and with how much those groups want the change. Winners cheer, losers seethe, and some laws curb a group's power.")).pack(anchor="w")
 
-    def change(self, law, var):
-        ok, msg = self.sim.gov.set_law(law, var.get())
-        self.app.notify(msg, ok)
-        var.set(self.sim.gov.laws[law])
+    def load(self):
+        self.tree.delete(*self.tree.get_children())
+        for li, law in enumerate(LAWS):
+            self.tree.insert("", "end", iid=f"l{li}", text=law.title, open=True)
+            for oi, o in enumerate(law.options):
+                self.tree.insert(f"l{li}", "end", iid=f"o{li}_{oi}", text=o.name)
+
+    def _selected(self):
+        sel = self.tree.selection()
+        if sel and sel[0].startswith("o"):
+            li, oi = sel[0][1:].split("_")
+            return int(li), int(oi)
+        return None
+
+    def propose(self):
+        s = self._selected()
+        if s is None:
+            self.app.notify("Select a law option first.", False)
+        else:
+            self.app.act(self.sim.politics.propose(*s))
 
     def refresh(self):
-        gov, year = self.sim.gov, self.sim.clock.year
-        for law, row in enumerate(self.buttons):
-            if self.vars[law].get() != gov.laws[law]:
-                self.vars[law].set(gov.laws[law])
-            for opt, b in enumerate(row):
-                b.state(["disabled"] if year < LAW_OPTIONS[law][opt][2] else ["!disabled"])
-        self.cd.set(f"Reform cooldown: {gov.law_cooldown} months" if gov.law_cooldown else "")
+        rows = self.sim.law_rows()
+        info = self.sim.bill_info()
+        for r in rows:
+            iid = f"o{r['law']}_{r['option']}"
+            pending = info and info["law"] == r["title"] and info["option"] == r["name"]
+            chance = "" if r["chance"] is None else f"{r['chance']:.0%}"
+            tag = "current" if r["current"] else ("pending" if pending else ("" if r["status"] == "Can propose" else "locked"))
+            self.tree.item(iid, values=("IN FORCE" if r["current"] else ("DEBATED NOW" if pending else r["status"]), chance,
+                                        ", ".join(r["for"]), ", ".join(r["against"]), r["power"]), tags=(tag,))
+        for li in range(len(LAWS)):
+            self.tree.item(f"l{li}", values=(f"Current: {self.sim.laws.option(li).name}", "", "", "", ""))
+        self.bill.set(f"Pending bill: {info['law']} -> {info['option']}   {info['months_left']} months left, {info['chance']:.0%} chance per month"
+                      if info else "No bill pending.")
+        sel = self._selected()
+        if sel:
+            r = next(x for x in rows if (x["law"], x["option"]) == sel)
+            req = ", ".join(x for x in ((f"year {r['year']}" if r["year"] else ""), (f"literacy {r['lit']:.0%}" if r["lit"] else "")) if x) or "none"
+            self.detail.set(f"{r['name']}: {r['desc']}.  Requires: {req}." + (
+                f"  Odds: {r['monthly']:.0%} per month, {r['chance']:.0%} within a year." if r["chance"] is not None else "") +
+                (f"\nIf passed: {r['power']}." if r["power"] else ""))
 
 
 class FinanceTab(Tab):
@@ -519,15 +685,42 @@ class LogTab(Tab):
         self.text.config(state="disabled")
 
 
+class HelpWindow(tk.Toplevel):
+    """A scrollable 'How to play' window."""
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.title("How to play")
+        self.geometry("760x640")
+        self.transient(app)
+        ttk.Button(self, text="Close", command=self.destroy).pack(side="bottom", pady=8)
+        frame = ttk.Frame(self, padding=8)
+        frame.pack(side="top", fill="both", expand=True)
+        text = tk.Text(frame, wrap="word", padx=12, pady=8, font=("TkDefaultFont", 11), spacing3=6, cursor="arrow")
+        sb = ttk.Scrollbar(frame, command=text.yview)
+        text.configure(yscrollcommand=sb.set)
+        text.tag_configure("title", font=("TkDefaultFont", 18, "bold"), spacing3=10)
+        text.tag_configure("head", font=("TkDefaultFont", 13, "bold"), foreground="#1f3a8a", spacing1=10, spacing3=4)
+        text.insert("end", "Historical Economic Simulator: how to play\n", "title")
+        for head, paras in HELP_SECTIONS:
+            text.insert("end", head + "\n", "head")
+            for p in paras:
+                text.insert("end", p + "\n")
+        text.config(state="disabled")
+        sb.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        self.bind("<Escape>", lambda e: self.destroy())
+
+
 # ---- application --------------------------------------------------------------------------------------
 class App(tk.Tk):
-    TABS = (OverviewTab, MarketTab, BuildingsTab, ResourcesTab, BudgetTab, TradeTab, LawsTab, FinanceTab, LogTab)
+    TABS = (OverviewTab, PopulationTab, GroupsTab, MarketTab, BuildingsTab, ResourcesTab, BudgetTab, TradeTab, LawsTab, FinanceTab, LogTab)
 
     def __init__(self):
         super().__init__()
         self.title("Historical Economic Simulator 1337-1837")
-        self.geometry("1180x780")
-        self.minsize(980, 640)
+        self.geometry("1180x840")
+        self.minsize(980, 700)
         ttk.Style(self).theme_use("clam")
         self.sim = None
         self.running = False
@@ -538,6 +731,8 @@ class App(tk.Tk):
         self.bind("<space>", lambda e: self.toggle() if self.sim and not isinstance(self.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)) else None)
         for i in range(1, 6):
             self.bind(str(i), lambda e, n=i: self._key_speed(n))
+        self.bind("<F1>", lambda e: self.show_help())
+        self._help = None
         self.show_start()
         self.after(16, self._loop)
 
@@ -573,13 +768,14 @@ class App(tk.Tk):
         self.seed = tk.IntVar(value=1)
         ttk.Spinbox(row, from_=0, to=999999, textvariable=self.seed, width=8).pack(side="left", padx=8)
         ttk.Button(row, text="Start game", command=self.start).pack(side="left", padx=12)
+        ttk.Button(row, text="How to play", command=self.show_help).pack(side="left")
 
     def _describe(self):
         sel = self.lb.curselection()
         if sel:
             c = COUNTRIES[sel[0]]
             self.desc.set(f"{c.name}, {c.year}\n\n{c.desc}\n\nPopulation {c.pop:,.0f}k   Treasury {c.treasury:,.0f}   "
-                          f"Starting laws: {', '.join(LAW_OPTIONS[i][c.laws[i]][0] for i in range(4))}\n"
+                          f"Starting laws: {', '.join(LAWS[i].options[(c.laws + EXTRA_LAWS[c.name])[i]].name for i in range(4))}\n"
                           f"Resources to find: {', '.join(sorted({d.note for d in c.deposits}))}")
 
     def start(self):
@@ -594,6 +790,8 @@ class App(tk.Tk):
         self.banner = tk.StringVar()
         ttk.Label(header, textvariable=self.banner, foreground=RED, font=("TkDefaultFont", 10, "bold")).pack(side="left", padx=16)
         ttk.Button(header, text="New game", command=self._confirm_new).pack(side="right")
+        ttk.Button(header, text="How to play", command=self.show_help).pack(side="right", padx=4)
+        ttk.Button(header, text="Save CSV", command=self.save_csv).pack(side="right", padx=4)
         ctrl = ttk.Frame(header)
         ctrl.pack(side="right", padx=16)
         self.play_btn = ttk.Button(ctrl, text="Play", width=7, command=self.toggle)
@@ -620,6 +818,35 @@ class App(tk.Tk):
         self.running = False
         self._speed_changed()
         self.refresh()
+
+    def show_help(self):
+        """Open (or raise) the help window; pause the game while it is open."""
+        if self.sim and self.running:
+            self.running = False
+            self._sync_buttons()
+        if self._help is not None and self._help.winfo_exists():
+            self._help.lift()
+            return
+        self._help = HelpWindow(self)
+
+    def save_csv(self):
+        """Export every year up to now to a CSV (time is paused while the dialog is open)."""
+        if not self.sim:
+            return
+        was_running, self.running = self.running, False
+        self._sync_buttons()
+        s = self.sim
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Save progress as CSV", defaultextension=".csv", filetypes=[("CSV files", "*.csv")],
+            initialfile=f"{s.country.name.replace(' ', '_')}_{s.clock.year}.csv")
+        if path:
+            try:
+                n = write_csv(s, path)
+                self.notify(f"Saved {n} rows ({s.history[0][0]}-{s.clock.year}) to {path}")
+            except OSError as e:
+                self.notify(f"Could not save: {e}", False)
+        self.running = was_running
+        self._sync_buttons()
 
     def _confirm_new(self):
         if messagebox.askyesno("New game", "Abandon this game and pick another country?"):
