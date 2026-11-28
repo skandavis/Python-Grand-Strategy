@@ -2,6 +2,7 @@
 from .data import BUILDINGS, NPROD, PORT, ROAD, UNIV
 from .economy import OPEN
 from .util import clamp
+import math
 
 ADMIN, MILITARY, EDUCATION, RELIEF = range(4)
 MAX_QUEUE = 16
@@ -138,12 +139,17 @@ class Government:
         return False, "Nothing to cancel."
 
     def borrow(self, amount):
-        if amount <= 0:
-            return False, "Enter a positive amount."
+        """Borrow money within the country's credit limit."""
+
+        if not math.isfinite(amount) or amount <= 0:
+            return False, "Enter a valid positive amount."
+
         if self.debt + amount > self.debt_cap():
             return False, "Creditors refuse: over your credit limit."
+
         self.debt += amount
         self.treasury += amount
+
         return True, "Loan granted."
 
     def repay(self, amount):

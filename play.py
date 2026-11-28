@@ -14,7 +14,7 @@ def selftest():
     for i, c in enumerate(COUNTRIES):
         t = time.perf_counter()
         sim = Simulation(i, 1)
-        sim.advance(6000)
+        sim.advance(sim.clock.END - sim.clock.t)
         s = sim.snapshot()
         revolts = sum(1 for m, _ in sim.log.entries if "REVOLT" in m)
         top = max(sim.group_rows(), key=lambda g: g["power"])
