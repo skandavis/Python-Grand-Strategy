@@ -1,3 +1,19 @@
+# By submitting this assignment, I agree to the following:
+#   "Aggies do not lie, cheat, or steal, or tolerate those who do."
+#   "I have not given or received any unauthorized aid on this assignment."
+#
+# Names:        Viswanathan Manickam
+#               Aiden Bryant
+#               Haddon Spencer
+#               Jack Naizer
+# Section:      517
+# Assignment:   Lab 13
+# Date:         11/28/2026
+#
+
+#
+# YOUR CODE HERE
+#
 """LawBook: which option of each law is in force, and the combined economic effects."""
 from .data import LAWS, NLAWS, MULT_KEYS, ADD_KEYS, STRATUM_KEYS, EXTRA_LAWS
 

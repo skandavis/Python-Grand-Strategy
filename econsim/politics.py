@@ -1,7 +1,23 @@
+# By submitting this assignment, I agree to the following:
+#   "Aggies do not lie, cheat, or steal, or tolerate those who do."
+#   "I have not given or received any unauthorized aid on this assignment."
+#
+# Names:        Viswanathan Manickam
+#               Aiden Bryant
+#               Haddon Spencer
+#               Jack Naizer
+# Section:      517
+# Assignment:   Lab 13
+# Date:         11/28/2026
+#
+
+#
+# YOUR CODE HERE
+#
 """Politics: laws are bills. Each month a pending bill has a chance to pass that depends on how many
 influential people are loyalists or radicals, and on who supports or opposes the change."""
 from dataclasses import dataclass
-from .data import LAWS, NLAWS, IG_DEFS
+from .data import LAWS, NLAWS
 from .util import clamp
 
 BILL_MONTHS = 12

@@ -1,4 +1,22 @@
-"""Text for the in-game 'How to play' window: a list of (heading, [paragraphs])."""
+# By submitting this assignment, I agree to the following:
+#   "Aggies do not lie, cheat, or steal, or tolerate those who do."
+#   "I have not given or received any unauthorized aid on this assignment."
+#
+# Names:        Viswanathan Manickam
+#               Aiden Bryant
+#               Haddon Spencer
+#               Jack Naizer
+# Section:      517
+# Assignment:   Lab 13
+# Date:         11/28/2026
+#
+
+#
+# YOUR CODE HERE
+#
+"""Text for the in-game 'How to play' window: a list of (heading, [paragraphs]).
+    This part is completely AI-generated, so it may contain errors or omissions.
+"""
 
 HELP_SECTIONS = (
     ("What is this game?", [

@@ -1,4 +1,20 @@
-"""Population: nine professions in three classes, each with its own income, shopping basket,
+# By submitting this assignment, I agree to the following:
+#   "Aggies do not lie, cheat, or steal, or tolerate those who do."
+#   "I have not given or received any unauthorized aid on this assignment."
+#
+# Names:        Viswanathan Manickam
+#               Aiden Bryant
+#               Haddon Spencer
+#               Jack Naizer
+# Section:      517
+# Assignment:   Lab 13
+# Date:         11/28/2026
+#
+
+#
+# YOUR CODE HERE
+#
+"""Population: 9 professions in 3 classes, each with its own income, shopping basket,
 standard of living (SOL), expectations, and political mood (radicals / loyalists)."""
 import math
 from .data import (STRATA, NS, NG, GOODS, BASE, MULT, NEED, NEED_IDX, SOL_CAP, WORKER_MAP, PROFIT_MAP, ELITE_SHARES,
