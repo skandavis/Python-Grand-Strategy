@@ -16,8 +16,8 @@
 #
 """Historical Economic Simulator (1337-1837).
 
-    python play.py              launch the GUI
-    python play.py --selftest   run every country headless for 500 years and print a summary
+    python fun_game.py              launch the GUI
+    python fun_game.py --selftest   run every country headless for 500 years and print a summary
 """
 import sys
 

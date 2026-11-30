@@ -1,7 +1,7 @@
 # Historical Economic Simulator (1337-1837)
 
-    python play.py              # GUI
-    python play.py --selftest   # headless: all 8 countries x 500 years, prints a summary
+    python fun_game.py              # GUI
+    python fun_game.py --selftest   # headless: all 8 countries x 500 years, prints a summary
 
 No 3rd party packages.
 
